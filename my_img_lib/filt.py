@@ -6,18 +6,6 @@ from importlib import resources
 from PIL import Image
 import numpy as np
 
-#boats_arr and gt_arr
-with resources.open_binary("my_img_lib", "resources", "boats.gif") as boats_file:
-  boats_im = Image.open(boats_file)
-  boats_arr = np.asarray(boats_im)
-  boats_im.close()
-
-with resources.open_binary("my_img_lib", "resources", "gray_tiger.jpeg") as gt_file:
-  gt_im = Image.open(gt_file).convert("L")
-  gt_arr = np.asarray(gt_im)
-  gt_im.close()
-
-
 #helper functions
 def _gaussian_1d(sigma: float) -> np.ndarray:
   ''' returns a discrete gaussian filter.
@@ -75,6 +63,7 @@ def abs_round(filt_func):
 
 def _linear_filt(im_arr: np.ndarray, filt: np.ndarray, border_type: str = "replicate") -> np.ndarray:
   '''precondition:
+          `filt` must be a 2d array
           if filter weights are all positive, then filter's sum = 1
           else: filter weights are scaled such that the max of positive and negative sums is 1
       postcondition:
@@ -130,8 +119,7 @@ def laplacian_filt(im_arr: np.ndarray, border_type: str = "replicate") -> np.nda
 
 def _LoG_filt(im_arr: np.ndarray, sigma: float, border_type: str = "replicate") -> np.ndarray:
   _ = _gaussian_filt(im_arr, sigma, border_type)
-  _ = _laplacian_filt(_, border_type)
-  return abs(_)
+  return _laplacian_filt(_, border_type)  
 
 @abs_round
 def LoG_filt(im_arr: np.ndarray, sigma: float, border_type: str = "replicate") -> np.ndarray:
@@ -153,8 +141,7 @@ def _LoG_filt2(im_arr: np.ndarray, sigma: float, border_type: str = "replicate")
   tmp1 = _linear_filt(tmp1, f_y, border_type)
   tmp2 = _linear_filt(im_arr, g_y, border_type)
   tmp2 = _linear_filt(tmp2, f_x, border_type)
-  _ = (tmp1 + tmp2)/2
-  return abs(_)
+  return (tmp1 + tmp2)/2
 
 @abs_round
 def LoG_filt2(im_arr: np.ndarray, sigma: float, border_type: str = "replicate") -> np.ndarray:
@@ -358,7 +345,7 @@ def _test_laplacian():
 def _test_LoG(): #both LoG and LoG 2
   im_arr = np.zeros((13, 13), dtype=np.uint8)
   im_arr[6, 6] = 100
-  obs = _LoG_filt(im_arr, 1)
+  obs = abs(_LoG_filt(im_arr, 1))
   exp = np.array([[0.0000000e+00, 0.0000000e+00, 0.0000000e+00, 0.0000000e+00,
         0.0000000e+00, 0.0000000e+00, 0.0000000e+00, 0.0000000e+00,
         0.0000000e+00, 0.0000000e+00, 0.0000000e+00, 0.0000000e+00,
@@ -432,6 +419,17 @@ def _test_LoG(): #both LoG and LoG 2
   print("passed _test_LoG :)")
 
 def _try_LoGs():
+  #boats_arr and gt_arr
+  with resources.open_binary("my_img_lib", "resources", "boats.gif") as boats_file:
+    boats_im = Image.open(boats_file)
+    boats_arr = np.asarray(boats_im)
+    boats_im.close()
+
+  with resources.open_binary("my_img_lib", "resources", "gray_tiger.jpeg") as gt_file:
+    gt_im = Image.open(gt_file).convert("L")
+    gt_arr = np.asarray(gt_im)
+    gt_im.close()
+
   im_arr = boats_arr
   x = LoG_filt(im_arr, 1)
   print("boats after LoG version 1: \nmax pixel value, min, total\n", np.max(x), np.min(x), np.sum(x))
