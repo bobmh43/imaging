@@ -2,6 +2,7 @@
 From Chapter 5  - Filters - Principles of Digital Image Processing: Fundamental Techniques
 '''
 from importlib import resources
+import itertools
 
 from PIL import Image
 import numpy as np
@@ -26,9 +27,9 @@ def _gaussian_2nd_deriv_1d(sigma: float) -> np.ndarray:
   scale = max(np.sum(res[res >= 0]), -np.sum(res[res < 0]))
   return res / scale
 
-def _add_border(im_arr: np.ndarray, filt: np.ndarray, border_type: str = "replicate") -> np.ndarray:
+def _add_border(im_arr: np.ndarray, f: np.ndarray, border_type: str = "replicate") -> np.ndarray:
   '''enlarges the im_arr by a border that is half a filter size. border_type is one of "black", "extend", "mirror", "repeat"'''
-  K, L = filt.shape
+  K, L = f.shape
   K, L = K // 2, L //2
   H, W = im_arr.shape
   arr_new = np.zeros((2*K+H, 2*L+W), dtype=im_arr.dtype)
@@ -61,7 +62,7 @@ def abs_round(filt_func):
     return abs(x).astype(np.uint8)
   return wrapper
 
-def _linear_filt(im_arr: np.ndarray, filt: np.ndarray, border_type: str = "replicate") -> np.ndarray:
+def _linear_filt(im_arr: np.ndarray, f: np.ndarray, border_type: str = "replicate") -> np.ndarray:
   '''precondition:
           `filt` must be a 2d array
           if filter weights are all positive, then filter's sum = 1
@@ -69,25 +70,22 @@ def _linear_filt(im_arr: np.ndarray, filt: np.ndarray, border_type: str = "repli
       postcondition:
           numpy version. Purely performs a convolution/multiplication
           Does not guarantee the resulting array's elements are within range, are positive or are even integers'''
-  im_arr_new = np.zeros(im_arr.shape)
-  im_arr = _add_border(im_arr, filt, border_type) #extending the border (handling it properly)
-  a, b = filt.shape
-  K, L = a // 2, b // 2
   H, W = im_arr.shape
-  for r in range(K, H-K):
-    for c in range(L, W-L):
-      #print(r, c)
-      im_arr_new[r - K , c - L] = np.sum(im_arr[(r-K):(r+K+1), (c-L):(c+L+1)] * filt)
-  return im_arr_new
+  s, t = f.shape
+  padded_im = _add_border(im_arr, f, border_type) #extending the border (handling it properly)
+  expanded_im = np.vstack(tuple(padded_im[np.newaxis, 0+i:H+i, 0+j:W+j] for i, j in itertools.product(range(s), range(t))))
+  matching_kernel = f.flatten().reshape(-1, 1, 1)
+  res = np.sum(expanded_im * matching_kernel, axis=0)
+  return res
 
 @abs_round
-def linear_filt(im_arr: np.ndarray, filt: np.ndarray, border_type: str = "replicate") -> np.ndarray:
+def linear_filt(im_arr: np.ndarray, f: np.ndarray, border_type: str = "replicate") -> np.ndarray:
   '''precondition:
           if filter weights are all positive, then filter's sum = 1
           else: filter weights are scaled such that the max of positive and negative sums is 1
       postcondition:
           ensures that the output is positive and integral (dtype np.uint8)'''
-  return _linear_filt(im_arr, filt, border_type)
+  return _linear_filt(im_arr, f, border_type)
 
 def _gaussian_filt(im_arr: np.ndarray, sigma: float, border_type: str = "replicate") -> np.ndarray:
   '''applies a linear gaussian filter with size 4*sigma + 1 in both directions'''
@@ -104,11 +102,11 @@ def gaussian_filt(im_arr: np.ndarray, sigma: float, border_type: str = "replicat
   return _gaussian_filt(im_arr, sigma, border_type)
 
 def _laplacian_filt(im_arr: np.ndarray, border_type: str = "replicate") -> np.ndarray:
-  filt = np.array([[0, 1, 0],
+  f = np.array([[0, 1, 0],
                      [1, -4, 1],
                      [0, 1, 0]])
-  filt = filt / 4
-  return _linear_filt(im_arr, filt, border_type)
+  f = f / 4
+  return _linear_filt(im_arr, f, border_type)
 
 @abs_round
 def laplacian_filt(im_arr: np.ndarray, border_type: str = "replicate") -> np.ndarray:
@@ -149,14 +147,14 @@ def LoG_filt2(im_arr: np.ndarray, sigma: float, border_type: str = "replicate") 
           ensures that the output is positive and integral (dtype np.uint8)'''
   return _LoG_filt2(im_arr, sigma, border_type)
 
-def rank_filt(im_arr: np.ndarray, filt: np.ndarray, action: str, border_type: str = "replicate") -> np.ndarray:
+def rank_filt(im_arr: np.ndarray, f: np.ndarray, action: str, border_type: str = "replicate") -> np.ndarray:
   ''' action is one of "max,' "min", "median", all of which are weighted by the filter
     note: rounding will occur after the median is taken from a list of even length (weighted median)'''
   #for this function, we will work entirely in uint8
-  filt = filt.astype(np.int32)
+  f = f.astype(np.int32)
   res_arr = np.zeros_like(im_arr)
-  im_arr = _add_border(im_arr, filt, border_type)
-  K, L = filt.shape
+  im_arr = _add_border(im_arr, f, border_type)
+  K, L = f.shape
   K, L = K // 2, L // 2
   H, W = im_arr.shape
   for r in range(K, H - K):
@@ -167,7 +165,7 @@ def rank_filt(im_arr: np.ndarray, filt: np.ndarray, action: str, border_type: st
       elif action == "min":
         res_arr[r-K, c-L] = np.min(data_values)
       elif action == "median":
-        data_weights = filt
+        data_weights = f
         data_values = data_values.ravel()
         data_weights = data_weights.ravel()
         x = np.sort(np.repeat(data_values, data_weights))
@@ -176,23 +174,23 @@ def rank_filt(im_arr: np.ndarray, filt: np.ndarray, action: str, border_type: st
 
 def max_filt(im_arr: np.ndarray, size: int, border_type: str = "replicate") -> np.ndarray:
   '''wrapper functions for rank_filt()'''
-  filt = np.ones((size, size))
-  return rank_filt(im_arr, filt, "max", border_type)
+  f = np.ones((size, size))
+  return rank_filt(im_arr, f, "max", border_type)
 
 def min_filt(im_arr: np.ndarray, size: int, border_type: str = "replicate") -> np.ndarray:
   '''wrapper functions for rank_filt()'''
-  filt = np.ones((size, size))
-  return rank_filt(im_arr, filt, "min", border_type)
+  f = np.ones((size, size))
+  return rank_filt(im_arr, f, "min", border_type)
 
 def median_filt(im_arr: np.ndarray, size: int, border_type: str = "replicate") -> np.ndarray:
   '''wrapper functions for rank_filt()'''
-  filt = np.ones((size, size))
-  return rank_filt(im_arr, filt, "median", border_type)
+  f = np.ones((size, size))
+  return rank_filt(im_arr, f, "median", border_type)
 
-def weighted_median_filt(im_arr: np.ndarray, filt: np.ndarray, border_type: str = "replicate") -> np.ndarray:
+def weighted_median_filt(im_arr: np.ndarray, f: np.ndarray, border_type: str = "replicate") -> np.ndarray:
   '''wrapper functions for rank_filt()
       note: rounding will occur after the median is taken from a list of even length'''
-  return rank_filt(im_arr, filt, "median", border_type)
+  return rank_filt(im_arr, f, "median", border_type)
 
 
 #==============TEsting===============
@@ -225,9 +223,9 @@ def _helper_tests():
 def _test_linear():
   im_arr = np.zeros((5, 5))
   im_arr[2, 2] = 100
-  filt = np.ones((3,3))
-  filt = filt / np.sum(filt)
-  obs = _linear_filt(im_arr, filt)
+  f = np.ones((3,3))
+  f = f / np.sum(f)
+  obs = _linear_filt(im_arr, f)
   exp = np.array(
       [[ 0.   ,  0.   ,  0.   ,  0.   ,  0.   ],
        [ 0.   , 11.111, 11.111, 11.111,  0.   ],
@@ -236,7 +234,7 @@ def _test_linear():
        [ 0.   ,  0.   ,  0.   ,  0.   ,  0.   ]])
   assert np.allclose(obs, exp)
 
-  obs = linear_filt(im_arr, filt)
+  obs = linear_filt(im_arr, f)
   exp = np.array(
       [[ 0,  0,  0,  0,  0],
         [ 0, 11, 11, 11,  0],
@@ -451,13 +449,55 @@ def _test_ranks():
   exp = im_arr
   assert np.allclose(obs, exp)
 
-  filt = np.array([[0, 1, 0],
+  f = np.array([[0, 1, 0],
                     [1, 1, 1],
                     [0, 1, 0]])
-  obs = weighted_median_filt(im_arr, filt)
+  obs = weighted_median_filt(im_arr, f)
   assert np.allclose(obs, exp)
 
   print("passed _test_ranks :)")
+
+def _speed_test_linear_filt():
+  import timeit
+  with resources.open_binary("my_img_lib", "resources", "lizard.jpg") as lizard_file:
+        lizard_im = Image.open(lizard_file)
+        lizard_arr = np.asarray(lizard_im)
+        lizard_im.close()
+  print("Using the NEW implementation, the time taken to blur lizard.jpg with a gaussian filter of sigma=2:\n", 
+        timeit.timeit(lambda: _gaussian_filt(lizard_arr, 2), number=10) / 10,
+        sep="")
+  
+  def _old_linear_filt(im_arr: np.ndarray, f: np.ndarray, border_type: str = "replicate") -> np.ndarray:
+    '''precondition:
+            `f` must be a 2d array
+            if filter weights are all positive, then filter's sum = 1
+            else: filter weights are scaled such that the max of positive and negative sums is 1
+        postcondition:
+            numpy version. Purely performs a convolution/multiplication
+            Does not guarantee the resulting array's elements are within range, are positive or are even integers'''
+    im_arr_new = np.zeros(im_arr.shape)
+    im_arr = _add_border(im_arr, f, border_type) #extending the border (handling it properly)
+    a, b = f.shape
+    K, L = a // 2, b // 2
+    H, W = im_arr.shape
+    for r in range(K, H-K):
+      for c in range(L, W-L):
+        #print(r, c)
+        im_arr_new[r - K , c - L] = np.sum(im_arr[(r-K):(r+K+1), (c-L):(c+L+1)] * f)
+    return im_arr_new
+  def _gaussian_filt_using_old(im_arr: np.ndarray, sigma: float, border_type: str = "replicate") -> np.ndarray:
+    '''applies a linear gaussian filter with size 4*sigma + 1 in both directions'''
+    g = _gaussian_1d(sigma)
+    g_x = g.reshape((1, -1))
+    g_y = g.reshape((-1, 1))
+    tmp = _old_linear_filt(im_arr, g_x, border_type)
+    return _old_linear_filt(tmp, g_y, border_type)
+  print("Using the OLD implementation, the time taken to blur lizard.jpg with a gaussian filter of sigma=2:\n", 
+        timeit.timeit(lambda: _gaussian_filt_using_old(lizard_arr, 2), number=3) / 3,
+        sep="")
+  
+
+  
 
 def main():
   _helper_tests()
@@ -470,6 +510,8 @@ def main():
 
   #print("Here's an additional LoG test")
   #_try_LoGs()
+
+  _speed_test_linear_filt()
 
 if __name__ == "__main__":
   main()
