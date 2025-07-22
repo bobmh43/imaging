@@ -7,7 +7,7 @@ from collections import deque
 import itertools
 
 import numpy as np
-import matplotlib.pyplot as plt #For DEBUG only
+#import matplotlib.pyplot as plt #For DEBUG only
 from PIL import Image
 
 from my_img_lib import filt
@@ -17,11 +17,11 @@ def sobel(src: np.ndarray, border_type: str = "replicate") -> Tuple[np.ndarray, 
     Returns the magnitude (mag) and direction (dire) in radians of the gradients, as determined by the x- and y-partials estimated by the 3x3 Sobel filters.
     '''
     # applying x and y sobel filters
-    deriv = np.array([1, 0, -1]).reshape((1, -1))
+    deriv = np.array([-1, 0, 1]).reshape((1, -1))
     smoothing = np.array([1, 2, 1]).reshape((-1, 1))
     tmp = filt._linear_filt(src, deriv, border_type)
     dx = filt._linear_filt(tmp, smoothing, border_type)
-    tmp = filt._linear_filt(src, deriv.T, border_type) 
+    tmp = filt._linear_filt(src, -deriv.T, border_type) # impt: without this negative sign, the angles would be wrong. You can check this.
     dy = filt._linear_filt(tmp, smoothing.T, border_type)
 
     # scaling. abs(sum(filter)) = 8
@@ -31,89 +31,128 @@ def sobel(src: np.ndarray, border_type: str = "replicate") -> Tuple[np.ndarray, 
     #finding mag and dire
     mag = np.sqrt(dx ** 2 + dy ** 2)
     dire = np.arctan2(dy, dx)
-    return mag, dire  #TODO: find a way to display the direction.
+    return mag, dire
 
-#TODO: make the compass filters when the module loads, not when the compass function is called
+
+
+# GOAL: create the sets of compass filters
+# TECHNIQUE: rotated[mask] to create a set of filters that are rotations of their predecessors.
+# angle_list is parallel to each list in filt_list_dict
+# proto_dict and filt_list_dict have the same keys (filter names)
+# each prototype in proto_dict consists of a center value C and 8 values (indexed 0 to 7) that will wrap around it, ie
+#                                   3 2 1
+#                                   4 C 0
+#                                   5 6 7
+__angle_list = [0.0, np.pi/4, np.pi/2, 3*np.pi/4, np.pi, -3*np.pi/4, -np.pi/2, -np.pi/4] # range is (-pi, pi]
+__proto_dict = {"sobel":      (0, np.array([2, 1, 0, -1, -2, -1, 0, 1])),
+                "kirsch":     (0, np.array([5, 5, -3, -3, -3, -3, -3, 5])),
+                "robinson":   (0, np.array([1, 1, 0, -1, -1, -1, 0, 1])),
+                "prewitt":    (2, np.array([1, 1, 1, -1, -1, -1, 1, 1]))      } #center is 2 not 0
+__mask = np.array([[3, 2, 1],
+                    [4, 0, 0],
+                    [5, 6, 7]])
+__filt_list_dict = {}
+for name, (center, wrap) in __proto_dict.items():
+    __filt_list_dict[name] = [None] * 8
+    for i in range(8):
+        rotated_wrap = np.roll(wrap, i)                  # rotates the coefficients
+        __filt_list_dict[name][i] = rotated_wrap[__mask]     # assembles the coefficients into a matrix
+        __filt_list_dict[name][i][1, 1] = center
+#TESTING
+# for name, filt_list in __filt_list_dict.items():
+#     print(name)
+#     for angle, f in zip(__angle_list, filt_list):
+#         print(angle)
+#         print(f)
+# del angle
+del name, center, wrap
+
 def compass(src: np.ndarray, filt_type = "sobel", border_type: str = "replicate") -> Tuple[np.ndarray, np.ndarray]:
     '''
     Applies the compass edge detectors to the `src`
     '''
-    # GOAL: create the sets of compass filters
-    # TECHNIQUE: rotated[mask] to create a set of filters that are rotations of their predecessors.
-    # angle_list is parallel to each list in filt_list_dict
-    # proto_dict and filt_list_dict have the same keys (filter names)
-    # each prototype in proto_dict consists of a center value C and 8 values (indexed 0 to 7) that will wrap around it, ie
-    #                                   3 2 1
-    #                                   4 C 0
-    #                                   5 6 7
-    angle_list = [0.0, np.pi/4, np.pi/2, 3*np.pi/4, np.pi, -3*np.pi/4, -np.pi/2, -np.pi/4] # range is (-pi, pi]
-    proto_dict = {"sobel":      (0, np.array([2, 1, 0, -1, -2, -1, 0, 1])),
-                  "kirsch":     (0, np.array([5, 5, -3, -3, -3, -3, -3, 5])),
-                  "robinson":   (0, np.array([1, 1, 0, -1, -1, -1, 0, 1])),
-                  "prewitt":    (2, np.array([1, 1, 1, -1, -1, -1, 1, 1]))      } #center is 2 not 0
-    mask = np.array([[3, 2, 1],
-                     [4, 0, 0],
-                     [5, 6, 7]])
-    filt_list_dict = {}
-    # INTERLUDE: some checking of parameters:
     try:
-        proto_dict[filt_type]
+        __filt_list_dict[filt_type]
     except KeyError:
         raise ValueError("Unsupported filter type: " + filt_type)
-    # END INTERLUDE
-    for name, (center, wrap) in proto_dict.items():
-        filt_list_dict[name] = [None] * 8
-        for i in range(8):
-            rotated_wrap = np.roll(wrap, i)                  # rotates the coefficients
-            filt_list_dict[name][i] = rotated_wrap[mask]     # assembles the coefficients into a matrix
-            filt_list_dict[name][i][1, 1] = center
-    #TESTING
-    # for name, filt_list in filt_list_dict.items():
-    #     print(name)
-    #     for angle, filt in zip(angle_list, filt_list):
-    #         print(angle)
-    #         print(filt)
 
     # responses of all 8 filters, stored in res_block as [filter, row, column]
     res_tup = tuple(filt._linear_filt(src, 
-                                      np.rot90(f, 2), 
-                                      border_type) # because we're doing linear "correlation" instead of convolution 
-                    for f in filt_list_dict[filt_type])
+                                      f, #np.rot90(f, 2), 
+                                      border_type) 
+                    for f in __filt_list_dict[filt_type])
     res_block = np.stack(res_tup, 0)
 
     # magnitude is the maximum response from all 8 filters
     mag = np.max(res_block, 0)
 
     # angle is the angle of the filter with the maximum response
-    angle_arr = np.array(angle_list)
+    angle_arr = np.array(__angle_list)
     dire = angle_arr[np.argmax(res_block, 0)]
 
-    return mag, dire #TODO: find a way to display the direction.
+    return mag, dire 
 
 
-def zero_crossing(src: np.ndarray, border_type: str = "replicate") -> np.ndarray:
+
+def mag_dir_display(mag: np.ndarray, dire: np.ndarray, threshold:float = 0.25) -> None:
+    '''
+    Displays an edge map, colored by orientation.\n
+    Thresholding is done at `threshold` * max gradient magnitude to get an edge map, before the orientation color map is applied.
+    '''
+    angle_codes = np.round(dire * 4 / np.pi).astype(np.uint8)
+    angle_codes[angle_codes == -4] = 4
+    angle_codes = angle_codes + 4
+
+    #thresholding at half max or lower??
+    M = np.max(mag)
+    Image.fromarray(np.round(mag / M * 255).astype(np.uint8)).show()
+    angle_codes[mag < threshold * M] = 0
+
+    im = Image.fromarray(angle_codes)
+    palette_list = [0,0,0, 255,0,0, 255,125,0, 255,255,0, 0,255,0, 0,255,255, 0,0,255, 125,0,255, 255,0,255]
+    im.putpalette(palette_list)
+    im.show()
+    im.close()
+
+
+
+
+def zero_crossing(src: np.ndarray, sigma: float = 2.0, border_type: str = "replicate",
+                  *, dthresh: float = 0.15) -> np.ndarray:
     '''
     Applies the Zero Crossing Edge Detector (based on second derivatives):
-        Applies a LoG filter, and then selects the pixels with positive values that have a negative neighbor (implies a zero crossing between them), and the pixels that are zero but have both positive and negative neighbors
+        Applies a LoG filter, and then selects the pixels with positive values that have a negative neighbor (implies a zero crossing between them) that have a strong change in laplacian value (strong feature) (determined by the `dthresh` parameter). Note, this additional condition breaks the closed contours we expect of a plain zero crossing filter, but removes much of the weaker features (mostly noise).\n
+    The `dthresh` parameter is used as follows. A zero crossing is kept only if the laplacian values of both sides differ by more than `dthresh` * maximum value of the abs of the laplacian of this image.
     '''
     # laplacian of gaussian
-    res = filt._LoG_filt(src, border_type)
+    res = filt._LoG_filt(src, sigma, border_type)
+
+    # scale for the next step
+    M = np.max(abs(res))
 
     # identifies the positive pixels with negative neighbors and the zero pixels with both positive and negative neighbors
-    res = np.logical_or(np.logical_and(res > 0, filt.min_filt(res, border_type) < 0), 
-                        np.logical_and.reduce([res == 0, 
-                                               filt.max_filt(res, border_type) > 0, 
-                                               filt.min_filt(res, border_type) < 0]))
-    return res.astype(np.uint8) * 180   #TODO: testing
+    # res = np.logical_or(np.logical_and(res > 0, filt.min_filt(res, 3, border_type) < 0), 
+    #                     np.logical_and.reduce([res == 0, 
+    #                                            filt.max_filt(res, 3, border_type) > 0, 
+    #                                            filt.min_filt(res, 3, border_type) < 0]))
+    min_neighbor = filt.min_filt(res, 3, border_type)
+    res = np.logical_and.reduce([res > 0,  min_neighbor < 0, res - min_neighbor >= dthresh * M])
+    return res.astype(np.uint8) * 180   
 
 
-def canny(src: np.ndarray, border_type: str = "replicate") -> np.ndarray:
+
+
+def canny(src: np.ndarray, border_type: str = "replicate", 
+          *, sigma: float = 2.0, t_high: int = None, t_low: int = None) -> np.ndarray:
     '''
-    Applies the canny filter to the `src` image to get an edge map of intensity 180 (grayscale, out of 255).
+    Applies the canny filter to the `src` image to get an edge map of intensity 180 (grayscale, out of 255).\n
+    `sigma` is the std dev of the gaussian filter used in step 1 of the canny filter. \n
+    `t_high` is the high threshold. If `None` (default), it will be calculated by Otsu's method.\n
+    `t_low` is the low threshold. If `None` (default), it will be set to half of `t_high`.
     '''
     # 1. gaussian blur
-    im_blurred = filt._gaussian_filt(src, 2.0, border_type)
-
+    im_blurred = filt._gaussian_filt(src, sigma, border_type)
+    
     # 2. sobel filters, obtain the magnitude, and direction
     mag, dire = sobel(im_blurred, border_type)
     
@@ -142,40 +181,16 @@ def canny(src: np.ndarray, border_type: str = "replicate") -> np.ndarray:
 
     # 4. Double thresholding into strong, weak and nonedges
     # Otsu's method (credit: wikipedia)
-    def intraclass_variance(img, thresh):
-        return np.nansum([np.mean(cls_mask) * np.var(img, where=cls_mask) 
-                          for cls_mask in [img < thresh, img >= thresh]])
-    t_high = min(intraclass_variance(mag, thresh) 
-                 for thresh in range(np.min(mag).astype(int)+1, 
-                                     np.max(mag).astype(int)+1)) # histogram is left-skewed, so t_high is pretty low
-    t_low = 1 #t_high * 0.5
+    if t_high is None:
+        def intraclass_variance(img, thresh):
+            return np.nansum([np.mean(cls_mask) * np.var(img, where=cls_mask) 
+                            for cls_mask in [img < thresh, img >= thresh]])
+        t_high = min(intraclass_variance(mag, thresh) 
+                    for thresh in range(np.min(mag).astype(int)+1, 
+                                        np.max(mag).astype(int)+1)) # histogram is left-skewed, so t_high is pretty low
+    if t_low == None:
+        t_low = t_high * 0.5
     edge_map = (thinned_edges >= t_high).astype(np.uint8) + (thinned_edges >= t_low).astype(np.uint8) #edge_map has strong, weak and non edges take on the values 2, 1, 0 respectively
-    
-    """ #DEBUG
-    # 2. Plot the histogram
-    plt.hist(np.ravel(mag), bins=20, edgecolor='black', alpha=0.7, color='skyblue')
-
-    # 3. Add labels and title
-    plt.xlabel("Edge magnitude")
-    plt.ylabel("Frequency")
-    plt.title("Histogram of mag (unthinned)")
-
-    # 4. Display the plot
-    plt.grid(axis='y', alpha=0.75) # Add a grid for better readability
-    plt.show()
-
-    plt.hist(np.ravel(thinned_edges), bins=20, edgecolor='black', alpha=0.7, color='skyblue')
-
-    # 3. Add labels and title
-    plt.xlabel("Edge magnitude")
-    plt.ylabel("Frequency")
-    plt.title("Histogram of mag - THINNED EDGES")
-
-    # 4. Display the plot
-    plt.grid(axis='y', alpha=0.75) # Add a grid for better readability
-    plt.show()
-    print("t_high", t_high)
-    Image.fromarray(edge_map*127).show() #DEBUG """
     
     # 5. Edge tracking by hysteresis (blob extraction): find a strong edge pixel to start with, spread its strongness to its edge neighbors. Once done with this blob, continue along the array to find the next unprocessed strong edge pixel. Once all done, suppress all pixels that are not strong edges.
     
@@ -203,33 +218,34 @@ def canny(src: np.ndarray, border_type: str = "replicate") -> np.ndarray:
     return (edge_map == 3).astype(np.uint8) * 180
 
 
-def unsharp(src: np.ndarray, amount: float, filt_type: str = "median", border_type: str = "replicate") -> np.ndarray:
+
+
+def unsharp(src: np.ndarray, amount: float = 1, thresh: float = 0.1, filt_type: str = "median", border_type: str = "replicate") -> np.ndarray:
     '''
     `amount` is the factor to multiply the mask by before adding it to the original image.
-    typical values of `amount` range from 0.2 to 4.0.
+    typical values of `amount` range from 0.2 to 4.0.\n
+    `thresh` is the relative threshold. The local contrast (gradient magnitude) at a pixel must be stronger than `thresh` * maximum local contrast for sharpening to take place (for the sharp mask to be added to that pixel of the original image).\n
     `filt_type` is to be one of the following: "laplacian" (which sharpens), "LoG" (sharpens as well), "median" (which unsharps), "gaussian" (unsharps as well)
     '''
-    unsharp_dict = {"median": filt.median_filt, 
+    unsharp_dict = {"median": lambda src, border_type: filt.median_filt(src, 5, border_type), 
                     "gaussian": lambda src, border_type: filt._gaussian_filt(src, 2.0, border_type)}
     sharp_dict   = {"laplacian": lambda src, border_type: -filt._laplacian_filt(src, border_type), 
                     "LoG": lambda src, border_type: -filt._LoG_filt(src, 2.0, border_type)}
     try: 
         # M = I - H_smooth * I
         mask = src - unsharp_dict[filt_type](src, border_type) # mask contains the "sharp" elements
-        # I' <- I + a M
-        dest = src + amount * mask
     except KeyError:
         try:
             # M = I - H_smooth * I
             mask = sharp_dict[filt_type](src, border_type) # mask contains the "sharp" elements
-            # I' <- I + a M
-            dest = src + amount * mask
         except KeyError:
             raise ValueError("Unsupported filter type: " + filt_type)
-    return dest 
-    #TODO: testing
-    #TODO: adaptive
-    #TODO: read the webpage
+    # I' <- I + a M (adaptive)
+    mag, _ = sobel(src)
+    M = np.max(mag)
+    mask[mag < thresh * M] = 0
+    dest = src + amount * mask
+    return dest * 255 / np.max(dest)
 
 
 #================== TESTING ===============================
@@ -252,6 +268,7 @@ def __test_sobel_xy(src):
 
 def __test_edge_detector(detector, *im_arrs):
     for arr in im_arrs:
+        Image.fromarray(arr).show()
         output = detector(arr)
         mag, dire = None, None ##NOTE: use `dire is None` later.
         if isinstance(output, tuple): #asusmes is of length 2
@@ -277,15 +294,16 @@ def __test_compass_with_tiny_disc():
     y = x.T
     disc_arr = (x - CENTER)**2 + (y - CENTER)**2 < DISC_R**2
     disc_arr = disc_arr.astype(np.uint8) * 180
-    disc_arr = filt.gaussian_filt(disc_arr, 2)
+    print(disc_arr)
+    # disc_arr = filt.gaussian_filt(disc_arr, 2)
 
     mag, dire = compass(disc_arr)
     print("mag")
     print(mag)
     print("dire")
-    print(np.round(dire, 2))
+    print(np.round(dire * 4 / np.pi, 2)) #angle codes [-4, 4]
 
-def __prototyping_for_zero_crossing():
+def __test_edge_mag_with_tiny_disc(detector, round_size=2):
     IMG_SIZE = 10
     CENTER = IMG_SIZE // 2
     DISC_R = 1
@@ -293,10 +311,9 @@ def __prototyping_for_zero_crossing():
     y = x.T
     disc_arr = (x - CENTER)**2 + (y - CENTER)**2 <= DISC_R**2
     disc_arr = disc_arr.astype(np.uint8) * 180
-    disc_arr = filt.gaussian_filt(disc_arr, 2)
     print(disc_arr)
-    print(np.round(filt._laplacian_filt(disc_arr, 1)))
-    print(np.round(filt._LoG_filt(disc_arr, 1), 2))
+    print(np.round(detector(disc_arr), round_size))
+    
 
 def __analysis_of_canny_problems():
     # our tiny disc
@@ -324,7 +341,6 @@ def __analysis_of_canny_problems():
     print("after blur and sobel: Angle codes\n", np.round(dire * 4 / np.pi).astype(int), sep="", end="\n\n")
 
     # 3. non maximum suppression (edge thinning): suppress edge pixels that are not local maximum in the gradient direction
-    #TODO: make this more efficient
     thinned_edges = np.copy(mag)
     dire = np.round(dire * 4 / np.pi) # now it ranges from -4 to 4 by whole numbers
     H, W = mag.shape
@@ -347,6 +363,42 @@ def __analysis_of_canny_problems():
                 thinned_edges[h-1, w-1] = 0
     print("after thinning:\n", np.round(thinned_edges, 2), sep="", end="\n\n")
 
+def __test_unsharp(*im_list):
+    blur_list = (filt._gaussian_filt(im, 1.0) for im in im_list)
+    for blurred in blur_list:
+        m = np.min(blurred)
+        M = np.max(blurred)
+        blurred_scaled = (blurred - m) / (M - m) * 255
+        Image.fromarray(blurred_scaled).show()
+
+        mag = unsharp(blurred, amount = 4)
+        m = np.min(mag)
+        M = np.max(mag)
+        mag_scaled = None
+        if M == m:
+            mag_scaled = abs(mag)
+        else:
+            mag_scaled = (mag - m) / (M - m) * 255 # normalized
+        Image.fromarray(mag_scaled).show()
+        input("next? ")
+
+def __test_mag_dir_display(use_compass, *im_list):
+    detector = None
+    if not use_compass:
+        detector = sobel
+    else:
+        detector = compass #default is compass sobel
+    for im in im_list:
+        m = np.min(im)
+        M = np.max(im)
+        im_scaled = (im - m) / (M - m) * 255
+        Image.fromarray(im_scaled).show()
+
+        mag, dire = detector(im)
+        mag_dir_display(mag, dire)
+        #input("next? ")
+
+
 def __main():
     with resources.open_binary("my_img_lib", "resources", "disc.png") as disc_file:
         disc_im = Image.open(disc_file)
@@ -367,6 +419,26 @@ def __main():
         lizard_im = Image.open(lizard_file)
         lizard_arr = np.asarray(lizard_im)
         lizard_im.close()
+
+    with resources.open_binary("my_img_lib", "resources", "cln1.gif") as clown_file:
+        clown_im = Image.open(clown_file).convert("L") #it was a palette image!!!
+        clown_arr = np.asarray(clown_im)
+        clown_im.close()
+
+    with resources.open_binary("my_img_lib", "resources", "ufo2noi2.gif") as ufo2_file: # No idea what image this is supposed to be
+        ufo2_im = Image.open(ufo2_file).convert("L")
+        ufo2_arr = np.asarray(ufo2_im)
+        ufo2_im.close()
+
+    with resources.open_binary("my_img_lib", "resources", "ren1.gif") as ren1_file: # No idea what image this is supposed to be
+        ren1_im = Image.open(ren1_file).convert("L")
+        ren1_arr = np.asarray(ren1_im)
+        ren1_im.close()
+
+    with resources.open_binary("my_img_lib", "resources", "prt2.gif") as prt2_file: # No idea what image this is supposed to be
+        prt2_im = Image.open(prt2_file).convert("L")
+        prt2_arr = np.asarray(prt2_im)
+        prt2_im.close()
     
     # testing dx and dy
     #__test_sobel_xy(disc_arr)
@@ -380,10 +452,28 @@ def __main():
     # testing compass mag
     #__test_edge_detector(lambda src: compass(src, "kirsch"), disc_arr, boats_arr, gt_arr)
 
-    
+    # testing mag_dir_display
+    #__test_mag_dir_display(False, disc_arr, boats_arr, gt_arr, lizard_arr)#, clown_arr, ufo2_arr, ren1_arr, prt2_arr)
+    __test_mag_dir_display(True, disc_arr, boats_arr, gt_arr, lizard_arr)
+
+    # testing zero crossing
+    #__test_edge_mag_with_tiny_disc(zero_crossing)
+    #__test_edge_detector(zero_crossing, disc_arr)
+    #__test_edge_detector(zero_crossing, gt_arr, lizard_arr, ufo2_arr, ren1_arr)
+    #__test_edge_detector(zero_crossing, boats_arr, clown_arr, prt2_arr) # not so ideal
+    # adjusting parameters for boats_arr
+    #Image.fromarray(zero_crossing(boats_arr, sigma=1, dthresh=0.18)).show() #good detail but noisy
+    #Image.fromarray(zero_crossing(boats_arr, sigma=2, dthresh=0.08)).show() #slightly less noisy, but more broken edges
+
     # testing canny filter
     #__test_edge_detector(canny, disc_arr, boats_arr, gt_arr, lizard_arr)
-    __analysis_of_canny_problems()
+    #__test_edge_detector(canny, clown_arr, ufo2_arr, ren1_arr, prt2_arr)
+    #Image.fromarray(canny(clown_arr, sigma=2, t_high=5)).show()
+    #__analysis_of_canny_problems()
+
+    # testing the unsharp filter
+    #__test_unsharp(disc_arr, boats_arr, gt_arr, lizard_arr, clown_arr, ufo2_arr, ren1_arr, prt2_arr)    
+
     print("main completed.")
 
 if __name__ == "__main__":
