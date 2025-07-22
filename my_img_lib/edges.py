@@ -127,14 +127,12 @@ def zero_crossing(src: np.ndarray, sigma: float = 2.0, border_type: str = "repli
     # laplacian of gaussian
     res = filt._LoG_filt(src, sigma, border_type)
 
-    # scale for the next step
-    M = np.max(abs(res))
-
     # identifies the positive pixels with negative neighbors and the zero pixels with both positive and negative neighbors
     # res = np.logical_or(np.logical_and(res > 0, filt.min_filt(res, 3, border_type) < 0), 
     #                     np.logical_and.reduce([res == 0, 
     #                                            filt.max_filt(res, 3, border_type) > 0, 
     #                                            filt.min_filt(res, 3, border_type) < 0]))
+    M = np.max(abs(res))
     min_neighbor = filt.min_filt(res, 3, border_type)
     res = np.logical_and.reduce([res > 0,  min_neighbor < 0, res - min_neighbor >= dthresh * M])
     return res.astype(np.uint8) * 180   
@@ -380,7 +378,7 @@ def __test_unsharp(*im_list):
         else:
             mag_scaled = (mag - m) / (M - m) * 255 # normalized
         Image.fromarray(mag_scaled).show()
-        input("next? ")
+        #input("next? ")
 
 def __test_mag_dir_display(use_compass, *im_list):
     detector = None
@@ -454,7 +452,7 @@ def __main():
 
     # testing mag_dir_display
     #__test_mag_dir_display(False, disc_arr, boats_arr, gt_arr, lizard_arr)#, clown_arr, ufo2_arr, ren1_arr, prt2_arr)
-    __test_mag_dir_display(True, disc_arr, boats_arr, gt_arr, lizard_arr)
+    #__test_mag_dir_display(True, disc_arr, boats_arr, gt_arr, lizard_arr)
 
     # testing zero crossing
     #__test_edge_mag_with_tiny_disc(zero_crossing)
