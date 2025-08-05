@@ -7,6 +7,8 @@ import itertools
 from PIL import Image
 import numpy as np
 
+from my_img_lib import _utils
+
 #helper functions
 def _gaussian_1d(sigma: float) -> np.ndarray:
   ''' returns a discrete gaussian filter.
@@ -27,31 +29,6 @@ def _gaussian_2nd_deriv_1d(sigma: float) -> np.ndarray:
   scale = max(np.sum(res[res >= 0]), -np.sum(res[res < 0]))
   return res / scale
 
-def _add_border(im_arr: np.ndarray, f: np.ndarray, border_type: str = "replicate") -> np.ndarray:
-  '''enlarges the im_arr by a border that is half a filter size. border_type is one of "black", "extend", "mirror", "repeat"'''
-  K, L = f.shape
-  K, L = K // 2, L //2
-  H, W = im_arr.shape
-  arr_new = np.zeros((2*K+H, 2*L+W), dtype=im_arr.dtype)
-  arr_new[K:H+K, L:W+L] = im_arr
-  if border_type == "constant":
-    pass
-  elif border_type == "replicate":
-    arr_new[0:K] = arr_new[K]
-    arr_new[H+K:H+2*K] = arr_new[H+K-1]
-    arr_new[:, 0:L] = arr_new[:, L:L+1] #because of broadcasting rules
-    arr_new[:, W+L:W+2*L] = arr_new[:, W+L-1:W+L]
-  elif border_type == "reflect":
-    arr_new[0:K] = arr_new[2*K-1:K-1:-1]
-    arr_new[H+K:H+2*K] = arr_new[H+K-1:H-1:-1]
-    arr_new[:, 0:L] = arr_new[:, 2*L-1:L-1:-1] #because of broadcasting rules
-    arr_new[:, W+L:W+2*L] = arr_new[:, W+L-1:W-1:-1]
-  elif border_type == "wrap":
-    arr_new[0:K] = arr_new[H:H+K]
-    arr_new[H+K:H+2*K] = arr_new[K:2*K]
-    arr_new[:, 0:L] = arr_new[:, W:W+L] #because of broadcasting rules
-    arr_new[:, W+L:W+2*L] = arr_new[:, L:2*L]
-  return arr_new
 
 import functools
 def abs_round(filt_func):
@@ -72,7 +49,7 @@ def _linear_filt(im_arr: np.ndarray, f: np.ndarray, border_type: str = "replicat
           Does not guarantee the resulting array's elements are within range, are positive or are even integers'''
   H, W = im_arr.shape
   s, t = f.shape
-  padded_im = _add_border(im_arr, f, border_type) #extending the border (handling it properly)
+  padded_im = _utils._add_border(im_arr, s//2, t//2, border_type) #extending the border (handling it properly)
   expanded_im = np.vstack(tuple(padded_im[np.newaxis, 0+i:H+i, 0+j:W+j] for i, j in itertools.product(range(s), range(t))))
   matching_kernel = f.flatten().reshape(-1, 1, 1)
   res = np.sum(expanded_im * matching_kernel, axis=0)
@@ -153,7 +130,7 @@ def rank_filt(im_arr: np.ndarray, f: np.ndarray, action: str, border_type: str =
   #for this function, we will work entirely in uint8
   f = f.astype(np.int32)
   res_arr = np.zeros_like(im_arr)
-  im_arr = _add_border(im_arr, f, border_type)
+  im_arr = _utils._add_border(im_arr, f.shape[0]//2, f.shape[1]//2, border_type)
   K, L = f.shape
   K, L = K // 2, L // 2
   H, W = im_arr.shape
@@ -475,10 +452,10 @@ def _speed_test_linear_filt():
         postcondition:
             numpy version. Purely performs a convolution/multiplication
             Does not guarantee the resulting array's elements are within range, are positive or are even integers'''
-    im_arr_new = np.zeros(im_arr.shape)
-    im_arr = _add_border(im_arr, f, border_type) #extending the border (handling it properly)
     a, b = f.shape
     K, L = a // 2, b // 2
+    im_arr_new = np.zeros(im_arr.shape)
+    im_arr = _utils._add_border(im_arr, K, L, border_type) #extending the border (handling it properly)
     H, W = im_arr.shape
     for r in range(K, H-K):
       for c in range(L, W-L):
@@ -511,7 +488,7 @@ def main():
   #print("Here's an additional LoG test")
   #_try_LoGs()
 
-  _speed_test_linear_filt()
+  #_speed_test_linear_filt()
 
 if __name__ == "__main__":
   main()

@@ -10,7 +10,7 @@ import numpy as np
 #import matplotlib.pyplot as plt #For DEBUG only
 from PIL import Image
 
-from my_img_lib import filt
+from my_img_lib import filt, _utils
 
 def sobel(src: np.ndarray, border_type: str = "replicate") -> Tuple[np.ndarray, np.ndarray]:
     '''
@@ -180,12 +180,7 @@ def canny(src: np.ndarray, border_type: str = "replicate",
     # 4. Double thresholding into strong, weak and nonedges
     # Otsu's method (credit: wikipedia)
     if t_high is None:
-        def intraclass_variance(img, thresh):
-            return np.nansum([np.mean(cls_mask) * np.var(img, where=cls_mask) 
-                            for cls_mask in [img < thresh, img >= thresh]])
-        t_high = min(intraclass_variance(mag, thresh) 
-                    for thresh in range(np.min(mag).astype(int)+1, 
-                                        np.max(mag).astype(int)+1)) # histogram is left-skewed, so t_high is pretty low
+        t_high = _utils._otsu(mag)
     if t_low == None:
         t_low = t_high * 0.5
     edge_map = (thinned_edges >= t_high).astype(np.uint8) + (thinned_edges >= t_low).astype(np.uint8) #edge_map has strong, weak and non edges take on the values 2, 1, 0 respectively
