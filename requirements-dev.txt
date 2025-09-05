@@ -1,0 +1,4 @@
+# editable install
+-e .
+
+# dev tools
